@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from './supabaseClient';
+import { getDeviceKey } from './deviceKey';
 import {
   ShieldCheck,
   ShieldAlert,
@@ -12,10 +13,19 @@ import {
   Send,
   CheckCircle2,
   KeyRound,
+  Lock,
 } from 'lucide-react';
 
 interface VerifyResult {
-  status: 'authentic' | 'warning' | 'revoked' | 'invalid' | 'pin_required' | 'wrong_pin';
+  status:
+    | 'authentic'
+    | 'authentic_repeat'
+    | 'warning'
+    | 'revoked'
+    | 'invalid'
+    | 'pin_required'
+    | 'wrong_pin'
+    | 'locked';
   code?: string;
   product_name?: string;
   batch_number?: string;
@@ -25,6 +35,9 @@ interface VerifyResult {
   brand_color?: string;
   scan_count?: number;
   first_scanned_at?: string;
+  remaining_attempts?: number;
+  locked_until?: string;
+  revoke_reason?: string;
 }
 
 export default function App() {
@@ -91,7 +104,10 @@ function VerifyView({ code }: { code: string }) {
     hasChecked.current = true;
 
     const verify = async () => {
-      const { data: rpcData, error } = await supabase.rpc('verify_bottle_code', { p_code: code });
+      const { data: rpcData, error } = await supabase.rpc('verify_bottle_code', {
+        p_code: code,
+        p_device_key: getDeviceKey(),
+      });
       if (error || !rpcData) {
         setData({ status: 'invalid' });
       } else {
@@ -116,6 +132,7 @@ function VerifyView({ code }: { code: string }) {
     const { data: rpcData, error } = await supabase.rpc('verify_bottle_code', {
       p_code: code,
       p_pin: pinInput.trim(),
+      p_device_key: getDeviceKey(),
     });
 
     setVerifyingPin(false);
@@ -127,7 +144,11 @@ function VerifyView({ code }: { code: string }) {
 
     const result = rpcData as VerifyResult;
     if (result.status === 'wrong_pin') {
-      setPinError('PIN နံပါတ် မှားယွင်းနေပါသည်။ ခဲခြစ်အောက်မှ ဂဏန်း ၄ လုံးကို ပြန်လည်စစ်ဆေးပါ။');
+      const remainText =
+        typeof result.remaining_attempts === 'number'
+          ? ` (ကျန်ရှိကြိမ်ရေ ${result.remaining_attempts} ကြိမ်)`
+          : '';
+      setPinError(`PIN နံပါတ် မှားယွင်းနေပါသည်။ ခဲခြစ်အောက်မှ ဂဏန်း ၄ လုံးကို ပြန်လည်စစ်ဆေးပါ${remainText}။`);
     } else {
       setData(result);
     }
@@ -212,7 +233,7 @@ function VerifyView({ code }: { code: string }) {
           </div>
         )}
 
-        {/* ၁။ အစိမ်းရောင် - အစစ်အမှန် */}
+        {/* ၁။ အစိမ်းရောင် - အစစ်အမှန် (ပထမဆုံးအကြိမ်) */}
         {data?.status === 'authentic' && (
           <div style={{ backgroundColor: '#fff', borderRadius: '20px', overflow: 'hidden', boxShadow: '0 10px 30px rgba(0,0,0,0.08)', border: '2px solid #16a34a' }}>
             <div style={{ backgroundColor: '#16a34a', color: '#fff', padding: '28px 20px', textAlign: 'center' }}>
@@ -237,14 +258,41 @@ function VerifyView({ code }: { code: string }) {
           </div>
         )}
 
-        {/* ၂။ အနီရောင် - အသုံးပြုပြီးသား သတိပေးချက် */}
+        {/* ၁-ခ။ အပြာ/စိမ်းနုရောင် - ဖုန်းတစ်လုံးတည်းမှ ထပ်မံစစ်ဆေးခြင်း (Same Device) */}
+        {data?.status === 'authentic_repeat' && (
+          <div style={{ backgroundColor: '#fff', borderRadius: '20px', overflow: 'hidden', boxShadow: '0 10px 30px rgba(0,0,0,0.08)', border: '2px solid #0284c7' }}>
+            <div style={{ backgroundColor: '#0284c7', color: '#fff', padding: '28px 20px', textAlign: 'center' }}>
+              <ShieldCheck size={56} style={{ marginBottom: '8px' }} />
+              <h1 style={{ margin: '0 0 6px', fontSize: '22px' }}>စစ်ဆေးပြီးသား အစစ်အမှန်</h1>
+              <p style={{ margin: 0, fontSize: '14px', opacity: 0.95 }}>
+                ဤပုလင်းကို သင်၏ ဤဖုန်းဖြင့် အစစ်အမှန်အဖြစ် စစ်ဆေးအတည်ပြုပြီးသား ဖြစ်ပါသည်။
+              </p>
+            </div>
+            <div style={{ padding: '24px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 14px', backgroundColor: '#f0f9ff', borderRadius: '10px', color: '#0369a1', fontWeight: 700, marginBottom: '16px' }}>
+                {data.logo_url ? (
+                  <img src={data.logo_url} alt={data.company_name} style={{ height: '32px', maxWidth: '80px', objectFit: 'contain', backgroundColor: '#fff', padding: '2px', borderRadius: '6px' }} />
+                ) : (
+                  <Building2 size={18} />
+                )}
+                <span>{data.company_name}</span>
+              </div>
+              <InfoRow label="ကုန်ပစ္စည်း" value={data.product_name} />
+              <InfoRow label="Batch နံပါတ်" value={data.batch_number} />
+              <InfoRow label="Unique Code" value={data.code} mono />
+              <InfoRow label="ပထမဆုံး စစ်ခဲ့ချိန်" value={data.first_scanned_at ? new Date(data.first_scanned_at).toLocaleString() : '-'} />
+            </div>
+          </div>
+        )}
+
+        {/* ၂။ အနီရောင် - အခြားဖုန်းမှ အသုံးပြုပြီးသား သတိပေးချက် */}
         {data?.status === 'warning' && (
           <div style={{ backgroundColor: '#fff', borderRadius: '20px', overflow: 'hidden', boxShadow: '0 10px 30px rgba(0,0,0,0.08)', border: '2px solid #dc2626' }}>
             <div style={{ backgroundColor: '#dc2626', color: '#fff', padding: '28px 20px', textAlign: 'center' }}>
               <ShieldAlert size={56} style={{ marginBottom: '8px' }} />
               <h1 style={{ margin: '0 0 6px', fontSize: '24px' }}>သတိပြုရန်!</h1>
               <p style={{ margin: 0, fontSize: '14px', lineHeight: '1.5' }}>
-                ဤကုဒ်ကို အသုံးပြုပြီးသား ဖြစ်နေပါသည်။ အခုမှ ခဲခြစ်ခြစ်ပြီး စစ်တာဆိုရင် <strong>အတု (သို့) ပြန်ဖြည့်ပုလင်း</strong> ဖြစ်နိုင်ပါသည်။
+                ဤကုဒ်ကို အခြားဖုန်းဖြင့် အသုံးပြုပြီးသား ဖြစ်နေပါသည်။ အခုမှ ခဲခြစ်ခြစ်ပြီး စစ်တာဆိုရင် <strong>အတု (သို့) ပြန်ဖြည့်ပုလင်း</strong> ဖြစ်နိုင်ပါသည်။
               </p>
             </div>
             <div style={{ padding: '24px' }}>
@@ -268,6 +316,26 @@ function VerifyView({ code }: { code: string }) {
           </div>
         )}
 
+        {/* ၂-ခ။ လိမ္မော်ရင့်ရောင် - PIN မှားရိုက်မှုများသဖြင့် ယာယီပိတ်ထားခြင်း (Locked) */}
+        {data?.status === 'locked' && (
+          <div style={{ backgroundColor: '#fff', borderRadius: '20px', overflow: 'hidden', boxShadow: '0 10px 30px rgba(0,0,0,0.08)', border: '2px solid #ea580c' }}>
+            <div style={{ backgroundColor: '#ea580c', color: '#fff', padding: '28px 20px', textAlign: 'center' }}>
+              <Lock size={56} style={{ marginBottom: '8px' }} />
+              <h1 style={{ margin: '0 0 6px', fontSize: '22px' }}>ယာယီပိတ်ထားပါသည်</h1>
+              <p style={{ margin: 0, fontSize: '14px', lineHeight: '1.5' }}>
+                PIN နံပါတ် မှားယွင်းရိုက်ထည့်မှု များပြားသဖြင့် လုံခြုံရေးအရ ၁၅ မိနစ် ယာယီပိတ်ထားပါသည်။
+              </p>
+            </div>
+            <div style={{ padding: '24px' }}>
+              <InfoRow label="Unique Code" value={data.code || code} mono />
+              <InfoRow
+                label="ပြန်လည်စစ်ဆေးနိုင်မည့်အချိန်"
+                value={data.locked_until ? new Date(data.locked_until).toLocaleString() : '၁၅ မိနစ်အကြာ'}
+              />
+            </div>
+          </div>
+        )}
+
         {/* ၃။ ခရမ်းရင့်ရောင် - ပယ်ဖျက်ထားသော ကုဒ် (Revoked) */}
         {data?.status === 'revoked' && (
           <div style={{ backgroundColor: '#fff', borderRadius: '20px', overflow: 'hidden', boxShadow: '0 10px 30px rgba(0,0,0,0.08)', border: '2px solid #7e22ce' }}>
@@ -283,6 +351,7 @@ function VerifyView({ code }: { code: string }) {
               <InfoRow label="ကုန်ပစ္စည်း" value={data.product_name} />
               <InfoRow label="Batch နံပါတ်" value={data.batch_number} />
               <InfoRow label="Unique Code" value={data.code} mono />
+              {data.revoke_reason && <InfoRow label="အကြောင်းရင်း" value={data.revoke_reason} highlight />}
 
               {data.hotline && (
                 <a
